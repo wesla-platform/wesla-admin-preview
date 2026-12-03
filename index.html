@@ -127,11 +127,11 @@ async function orders(v){
 }
 function calc(id){let t=0,any=false;document.querySelectorAll('.ip[data-o="'+id+'"]').forEach(e=>{if(e.value!==""){any=true;t+=(+e.value)*(+e.dataset.q);}});if(any)$("it"+id).value=Math.round(t*100)/100;}
 async function saveItems(id){for(const e of document.querySelectorAll('.ip[data-o="'+id+'"]')){const {error}=await db.from("order_items").update({unit_price:e.value===""?null:+e.value}).eq("id",e.id.slice(2));if(error){alert(error.message);return false;}}return true;}
-function vals(id){const it=$("it"+id).value,df=$("df"+id).value;return {items_total:it===""?null:+it,delivery_fee:df===""?null:+df,grand_total:(it===""&&df==="")?null:(+it||0)+(+df||0),delivery_area_id:$("ar"+id).value||null,admin_note:$("nt"+id).value,availability_confirmed:$("av"+id).checked};}
+function vals(id){const it=$("it"+id).value,df=$("df"+id).value;return {items_total:it===""?null:+it,delivery_fee:df===""?null:+df,grand_total:(it===""||df==="")?null:(+it)+(+df),delivery_area_id:$("ar"+id).value||null,admin_note:$("nt"+id).value,availability_confirmed:$("av"+id).checked};}
 async function upd(id,patch){const {error}=await db.from("orders").update(patch).eq("id",id);if(error)alert(error.message);render();}
 const saveOrder=async id=>{if(await saveItems(id))upd(id,vals(id));};
 const setSt=(id,status)=>upd(id,{status});
-const quote=async id=>{if(await saveItems(id))upd(id,{...vals(id),status:"quoted"});};
+const quote=async id=>{if($("it"+id).value!==""&&$("df"+id).value==="")return alert("اكتب رسوم التوصيل أولا (اكتب 0 لو التوصيل مجاني)");if(await saveItems(id))upd(id,{...vals(id),status:"quoted"});};
 const assign=id=>{const c=$("co"+id).value;if(!c)return alert("اختر مندوب");upd(id,{courier_id:c,status:"courier_assigned"});};
 async function customers(v){const {data}=await db.from("profiles").select("*").eq("role","customer").order("created_at",{ascending:false}).limit(200);
   v.innerHTML=(data||[]).map(p=>`<div class="card"><b>${esc(p.full_name||"بدون اسم")}</b> <small>${esc(p.phone||"")} · ${p.is_active?"نشط":"موقوف"}</small></div>`).join("")||"<div class='card'>لا عملاء</div>";}
