@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>لوحة إدارة وصلة</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Tahoma,sans-serif;background:#f3f5f5;color:#12302d}
+header{background:#0f766e;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center}
+nav{display:flex;gap:6px;flex-wrap:wrap;padding:10px;background:#fff;border-bottom:1px solid #dde}
+nav button{width:auto;padding:8px 14px;background:#e6f2f1;color:#0f766e}nav button.on{background:#0f766e;color:#fff}
+main{max-width:980px;margin:0 auto;padding:12px}
+.card{background:#fff;border-radius:10px;padding:12px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
+input,select,textarea,button{font:inherit;padding:9px;margin:4px 0;border:1px solid #bcd;border-radius:8px}
+input,select,textarea{width:100%}button{background:#0f766e;color:#fff;border:0;font-weight:700;cursor:pointer}button.alt{background:#b42318}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:140px}.st{padding:2px 8px;border-radius:99px;background:#e0f2f1;font-size:13px}
+small{color:#567}
+</style>
+</head>
+<body>
+<header><b>لوحة إدارة وصلة</b><span id="who"></span></header>
+<main>
+<div id="auth" class="card">
+  <b>دخول الإدارة</b>
+  <input id="email" type="tel" inputmode="numeric" placeholder="رقم الموبايل (01xxxxxxxxx)" dir="ltr" autocomplete="username">
+  <input id="pass" type="password" placeholder="كلمة المرور" dir="ltr" autocomplete="current-password">
+  <button id="login">دخول</button>
+  <small>الدخول للموظفين والمدير فقط. الصلاحيات تُفرض من قاعدة البيانات (RLS).</small>
+</div>
+<div id="app" hidden>
+  <nav id="tabs"></nav>
+  <div id="view"></div>
+</div>
+</main>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+function phoneToEmail(v){let d=(v||"").replace(/[^0-9]/g,"");if(d.startsWith("0020"))d=d.slice(2);if(d.startsWith("20")&&d.length===12)d="0"+d.slice(2);if(!/^01[0125][0-9]{8}$/.test(d))return null;return "2"+d+"@phone.wesla.app";}
+function badPhone(){alert("اكتب رقم موبايل مصري صحيح (مثال: 01012345678)");}
+const db=supabase.createClient(WESLA_CONFIG.url,WESLA_CONFIG.anonKey);
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ST={submitted:"تم الإرسال",under_review:"قيد المراجعة",quoted:"عرض سعر",customer_approved:"وافق العميل",customer_rejected:"رفض العميل",purchasing:"جاري الشراء",ready_for_courier:"جاهز للمندوب",courier_assigned:"مندوب معيّن",picked_up:"في الطريق",delivered:"تم التسليم",cancelled:"ملغي"};
+const CAT={restaurant:"مطعم",pharmacy:"صيدلية",home_cooking:"أكل بيتي",supermarket:"سوبر ماركت",produce:"خضار وفاكهة",poultry:"فراخ",baladi_meat:"لحمة بلدي",imported_meat:"لحمة مستوردة",bakery:"فرن",spices:"عطارة",plumbing:"سباكة",electrical:"كهرباء",painting:"نقاشة",anywhere:"أي مكان",other:"أخرى"};
+const TABS=[["orders","الطلبات","orders"],["customers","العملاء","customers"],["couriers","المندوبين","couriers"],["shops","المحلات","shops"],["areas","المناطق والرسوم","areas"],["staff","الصلاحيات","admin"]];
+let me=null,perms=[],tab="orders";
+const can=p=>me&&(me.role==="admin"||(p==="admin"?false:perms.includes(p)));
+const opts=(o,sel)=>Object.entries(o).map(([k,v])=>`<option value="${k}" ${k===sel?"selected":""}>${v}</option>`).join("");
+async function boot(){
+  const {data:{session}}=await db.auth.getSession();
+  if(!session){$("auth").hidden=false;$("app").hidden=true;return;}
+  const {data:p}=await db.from("profiles").select("*").eq("id",session.user.id).single();
+  if(!p||!["admin","staff"].includes(p.role)||!p.is_active){alert("هذا الحساب ليس من الإدارة");await db.auth.signOut();return boot();}
+  me=p;const {data:sp}=await db.from("staff_permissions").select("permission").eq("user_id",p.id);perms=(sp||[]).map(x=>x.permission);
+  $("auth").hidden=true;$("app").hidden=false;$("who").innerHTML=esc(p.full_name||session.user.email)+" ("+p.role+") <button class='alt' onclick='out()'>خروج</button>";
+  $("tabs").innerHTML=TABS.filter(t=>can(t[2])).map(t=>`<button class="${t[0]===tab?"on":""}" onclick="go('${t[0]}')">${t[1]}</button>`).join("");
+  render();
+}
+async function out(){await db.auth.signOut();me=null;boot();}
+function go(t){tab=t;boot();}
+$("login").onclick=async()=>{const em=phoneToEmail($("email").value);if(!em)return badPhone();const {error}=await db.auth.signInWithPassword({email:em,password:$("pass").value});if(error)alert(error.message);boot();};
+async function render(){const v=$("view");v.innerHTML="جاري التحميل...";
+  try{await ({orders,customers,couriers,shops,areas,staff}[tab])(v);}catch(e){v.innerHTML="<div class='card'>خطأ: "+esc(e.message)+"</div>";}}
+async function orders(v){
+  const [{data:o},{data:c},{data:a}]=await Promise.all([db.from("orders").select("*, profiles:customer_id(full_name,phone)").order("created_at",{ascending:false}).limit(100),db.from("couriers").select("id,phone,profiles:id(full_name)").eq("application_status","approved"),db.from("areas").select("*").eq("is_active",true)]);
+  v.innerHTML=(o||[]).map(x=>`<div class="card"><span class="st">${ST[x.status]}</span> <small>${CAT[x.category]||""} · ${esc(x.profiles?.full_name||"")} ${esc(x.profiles?.phone||"")}</small>
+  <p>${esc(x.request_text)}</p><small>العنوان: ${esc(x.delivery_address)}</small>
+  <div class="row"><input id="it${x.id}" type="number" placeholder="إجمالي الأصناف" value="${x.items_total??""}"><input id="df${x.id}" type="number" placeholder="رسوم التوصيل" value="${x.delivery_fee??""}">
+  <select id="ar${x.id}"><option value="">المنطقة</option>${(a||[]).map(r=>`<option value="${r.id}" ${r.id===x.delivery_area_id?"selected":""}>${esc(r.name)}</option>`).join("")}</select></div>
+  <textarea id="nt${x.id}" placeholder="ملاحظة الإدارة">${esc(x.admin_note||"")}</textarea>
+  <label><input type="checkbox" id="av${x.id}" ${x.availability_confirmed?"checked":""} style="width:auto"> تم تأكيد التوافر</label>
+  <div class="row"><button onclick="saveOrder('${x.id}')">حفظ السعر</button>
+  ${x.status==="submitted"?`<button onclick="setSt('${x.id}','under_review')">بدء المراجعة</button>`:""}
+  ${["under_review","submitted"].includes(x.status)?`<button onclick="quote('${x.id}')">إرسال عرض للعميل</button>`:""}
+  ${x.status==="customer_approved"?`<button onclick="setSt('${x.id}','purchasing')">بدء الشراء</button>`:""}
+  ${x.status==="purchasing"?`<button onclick="setSt('${x.id}','ready_for_courier')">جاهز للمندوب</button>`:""}
+  ${x.status==="ready_for_courier"?`<select id="co${x.id}"><option value="">اختر مندوب</option>${(c||[]).map(r=>`<option value="${r.id}">${esc(r.profiles?.full_name||r.phone||r.id)}</option>`).join("")}</select><button onclick="assign('${x.id}')">تعيين مندوب</button>`:""}
+  ${x.status==="courier_assigned"?`<button onclick="setSt('${x.id}','picked_up')">تم الاستلام</button>`:""}
+  ${x.status==="picked_up"?`<button onclick="setSt('${x.id}','delivered')">تم التسليم</button>`:""}
+  ${!["delivered","cancelled"].includes(x.status)?`<button class="alt" onclick="setSt('${x.id}','cancelled')">إلغاء</button>`:""}
+  </div></div>`).join("")||"<div class='card'>لا طلبات</div>";
+}
+function vals(id){const it=$("it"+id).value,df=$("df"+id).value;return {items_total:it===""?null:+it,delivery_fee:df===""?null:+df,grand_total:(it===""&&df==="")?null:(+it||0)+(+df||0),delivery_area_id:$("ar"+id).value||null,admin_note:$("nt"+id).value,availability_confirmed:$("av"+id).checked};}
+async function upd(id,patch){const {error}=await db.from("orders").update(patch).eq("id",id);if(error)alert(error.message);render();}
+const saveOrder=id=>upd(id,vals(id));
+const setSt=(id,status)=>upd(id,{status});
+const quote=id=>upd(id,{...vals(id),status:"quoted"});
+const assign=id=>{const c=$("co"+id).value;if(!c)return alert("اختر مندوب");upd(id,{courier_id:c,status:"courier_assigned"});};
+async function customers(v){const {data}=await db.from("profiles").select("*").eq("role","customer").order("created_at",{ascending:false}).limit(200);
+  v.innerHTML=(data||[]).map(p=>`<div class="card"><b>${esc(p.full_name||"بدون اسم")}</b> <small>${esc(p.phone||"")} · ${p.is_active?"نشط":"موقوف"}</small></div>`).join("")||"<div class='card'>لا عملاء</div>";}
+async function couriers(v){const {data}=await db.from("couriers").select("*, profiles:id(full_name,phone)");
+  v.innerHTML=(data||[]).map(c=>`<div class="card"><b>${esc(c.profiles?.full_name||c.id)}</b> <small>${esc(c.phone||c.profiles?.phone||"")} · ${esc(c.vehicle||"")}</small> <span class="st">${c.application_status}</span>
+  <div class="row"><button onclick="cour('${c.id}','approved')">قبول</button><button class="alt" onclick="cour('${c.id}','rejected')">رفض</button></div></div>`).join("")||"<div class='card'>لا مندوبين بعد. أضف مندوب بتعيين دور courier لحساب مسجّل من تبويب الصلاحيات.</div>";}
+async function cour(id,s){const {error}=await db.from("couriers").update({application_status:s}).eq("id",id);if(error)alert(error.message);render();}
+async function shops(v){const {data}=await db.from("merchants").select("*").order("created_at",{ascending:false});
+  v.innerHTML=`<div class="card"><b>محل جديد</b><div class="row"><input id="mn" placeholder="الاسم"><select id="mc">${opts(CAT,"restaurant")}</select><input id="mp" placeholder="الهاتف"><input id="ma" placeholder="المنطقة (اتركها فارغة لو غير مؤكدة)"><input id="ml" placeholder="رابط الشعار (اختياري)" dir="ltr"><input id="ms" placeholder="ملاحظة المصدر (مثلا: من قائمة عامة، راجع مع المحل)"></div><button onclick="addShop()">إضافة</button><small>لا تضف منيو أو أسعار إلا بعد التحقق منها.</small></div>`+
+  (data||[]).map(m=>`<div class="card"><b>${esc(m.name)}</b> <small>${CAT[m.category]} · ${esc(m.phone||"")} · ${esc(m.area||"")} · ${m.is_active?"نشط":"موقوف"}</small>
+  <div class="row"><button onclick="tgl('merchants','${m.id}',${!m.is_active})">${m.is_active?"إيقاف":"تفعيل"}</button><button onclick="prods('${m.id}')">المنتجات</button></div><div id="pr${m.id}"></div></div>`).join("");}
+async function addShop(){const n=$("mn").value.trim();if(!n)return;const {error}=await db.from("merchants").insert({name:n,category:$("mc").value,phone:$("mp").value,area:$("ma").value||null,logo_url:$("ml").value||null,source_note:$("ms").value||null});if(error)alert(error.message);render();}
+async function tgl(t,id,val){const {error}=await db.from(t).update({is_active:val}).eq("id",id);if(error)alert(error.message);render();}
+async function prods(id){const {data}=await db.from("products").select("*").eq("merchant_id",id);
+  $("pr"+id).innerHTML=(data||[]).map(p=>`<div><small>${esc(p.name)} ${p.price??""} ${p.is_available?"":"(غير متاح)"} <a href="#" onclick="avail('${p.id}',${!p.is_available});return false">تبديل التوافر</a></small></div>`).join("")+
+  `<div class="row"><input id="pn${id}" placeholder="اسم المنتج"><input id="pp${id}" type="number" placeholder="السعر (بعد التحقق)"><button onclick="addProd('${id}')">إضافة</button></div>`;}
+async function addProd(id){const n=$("pn"+id).value.trim();if(!n)return;const p=$("pp"+id).value;const {error}=await db.from("products").insert({merchant_id:id,name:n,price:p===""?null:+p});if(error)alert(error.message);prods(id);}
+async function avail(id,val){const {error}=await db.from("products").update({is_available:val}).eq("id",id);if(error)alert(error.message);render();}
+async function areas(v){const {data}=await db.from("areas").select("*").order("name");
+  v.innerHTML=`<div class="card"><b>منطقة جديدة</b> <small>الرسوم قابلة للتعديل لحين اعتماد القواعد النهائية. اتركها فارغة إن لم تُحسم.</small><div class="row"><input id="an" placeholder="اسم المنطقة"><input id="af" type="number" placeholder="رسوم التوصيل"></div><button onclick="addArea()">إضافة</button></div>`+
+  (await matrix())+(data||[]).map(a=>`<div class="card"><b>${esc(a.name)}</b> <small>${a.is_active?"نشطة":"موقوفة"}</small><div class="row"><input id="fe${a.id}" type="number" value="${a.delivery_fee??""}" placeholder="الرسوم"><button onclick="saveArea('${a.id}')">حفظ</button><button class="alt" onclick="tgl('areas','${a.id}',${!a.is_active})">${a.is_active?"إيقاف":"تفعيل"}</button></div></div>`).join("");}
+async function matrix(){const {data:ar}=await db.from("areas").select("id,name").order("name");const {data:m}=await db.from("delivery_fee_matrix").select("*");
+  const get=(f,t)=>{const x=(m||[]).find(r=>r.from_area_id===f&&r.to_area_id===t);return x?x.fee:"";};
+  return `<div class="card"><b>مصفوفة رسوم التوصيل</b> <small>الصف: منطقة سكن العميل، العمود: منطقة الطلب. الخلية الفارغة = غير محددة.</small></div>`+
+  (ar||[]).map(f=>`<div class="card"><b>عميل من ${esc(f.name)}</b>`+(ar||[]).map(t=>`<div class="row"><small>إلى ${esc(t.name)}</small><input id="m${f.id}_${t.id}" type="number" value="${get(f.id,t.id)}" placeholder="غير محددة"><button onclick="saveCell('${f.id}','${t.id}')">حفظ</button></div>`).join("")+`</div>`).join("");}
+async function saveCell(f,t){const v=$("m"+f+"_"+t).value;const r=v===""?await db.from("delivery_fee_matrix").delete().eq("from_area_id",f).eq("to_area_id",t):await db.from("delivery_fee_matrix").upsert({from_area_id:f,to_area_id:t,fee:+v});if(r.error)alert(r.error.message);else alert("تم الحفظ");}
+async function addArea(){const n=$("an").value.trim();if(!n)return;const f=$("af").value;const {error}=await db.from("areas").insert({name:n,delivery_fee:f===""?null:+f});if(error)alert(error.message);render();}
+async function saveArea(id){const f=$("fe"+id).value;const {error}=await db.from("areas").update({delivery_fee:f===""?null:+f}).eq("id",id);if(error)alert(error.message);render();}
+async function staff(v){const {data}=await db.from("profiles").select("*").order("created_at",{ascending:false}).limit(200);const {data:sp}=await db.from("staff_permissions").select("*");
+  const P=["orders","customers","couriers","shops","areas","accounts"];
+  v.innerHTML=(data||[]).map(p=>{const mine=(sp||[]).filter(s=>s.user_id===p.id).map(s=>s.permission);return `<div class="card"><b>${esc(p.full_name||p.phone||p.id.slice(0,8))}</b> <small>${p.role} ${p.is_active?"":"(موقوف)"}</small>
+  <div class="row"><select id="rl${p.id}">${opts({customer:"عميل",merchant_owner:"صاحب محل",merchant_staff:"موظف محل",courier:"مندوب",staff:"موظف",admin:"مدير"},p.role)}</select><button onclick="setRole('${p.id}')">حفظ الدور</button></div>
+  <div>${P.map(x=>`<label style="margin-inline-end:10px"><input type="checkbox" style="width:auto" ${mine.includes(x)?"checked":""} onchange="setPerm('${p.id}','${x}',this.checked)"> ${x}</label>`).join("")}</div></div>`}).join("");}
+async function setRole(id){const r=$("rl"+id).value;const {error}=await db.from("profiles").update({role:r}).eq("id",id);if(error)return alert(error.message);if(r==="courier")await db.from("couriers").upsert({id});render();}
+async function setPerm(id,p,on){const q=on?db.from("staff_permissions").insert({user_id:id,permission:p}):db.from("staff_permissions").delete().eq("user_id",id).eq("permission",p);const {error}=await q;if(error)alert(error.message);}
+boot();
+</script>
+</body>
+</html>
