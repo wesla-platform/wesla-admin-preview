@@ -139,10 +139,25 @@ async function couriers(v){const {data}=await db.from("couriers").select("*, pro
   v.innerHTML=(data||[]).map(c=>`<div class="card"><b>${esc(c.profiles?.full_name||c.id)}</b> <small>${esc(c.phone||c.profiles?.phone||"")} · ${esc(c.vehicle||"")}</small> <span class="st">${c.application_status}</span>
   <div class="row"><button onclick="cour('${c.id}','approved')">قبول</button><button class="alt" onclick="cour('${c.id}','rejected')">رفض</button></div></div>`).join("")||"<div class='card'>لا مندوبين بعد. أضف مندوب بتعيين دور courier لحساب مسجّل من تبويب الصلاحيات.</div>";}
 async function cour(id,s){const {error}=await db.rpc("approve_courier",{cid:id,ok:s==="approved"});if(error)alert(error.message);render();}
-async function shops(v){const {data}=await db.from("merchants").select("*").order("created_at",{ascending:false});
-  v.innerHTML=`<div class="card"><b>محل جديد</b><div class="row"><input id="mn" placeholder="الاسم"><select id="mc">${opts(CAT,"restaurant")}</select><input id="mp" placeholder="الهاتف"><input id="ma" placeholder="المنطقة (اتركها فارغة لو غير مؤكدة)"><input id="ml" placeholder="رابط الشعار (اختياري)" dir="ltr"><input id="ms" placeholder="ملاحظة المصدر (مثلا: من قائمة عامة، راجع مع المحل)"></div><button onclick="addShop()">إضافة</button><small>لا تضف منيو أو أسعار إلا بعد التحقق منها.</small></div>`+
-  (data||[]).map(m=>`<div class="card"><b>${esc(m.name)}</b> <small>${CAT[m.category]} · ${esc(m.phone||"")} · ${esc(m.area||"")} · ${m.is_active?"نشط":"موقوف"}</small>
-  <div class="row"><button onclick="tgl('merchants','${m.id}',${!m.is_active})">${m.is_active?"إيقاف":"تفعيل"}</button><button onclick="prods('${m.id}')">المنتجات</button></div><div id="pr${m.id}"></div></div>`).join("");}
+async function shops(v){
+ const {data}=await db.from("merchants").select("*").order("created_at",{ascending:false});
+ const all=data||[];
+ const cnt={};all.forEach(m=>{cnt[m.category]=(cnt[m.category]||0)+1});
+ const areas=[...new Set(all.map(m=>m.area).filter(x=>x))].sort();
+ const noArea=all.filter(m=>!m.area).length;
+ v.innerHTML=`<div class="card"><b>تصنيف المحلات</b><div class="row">
+  <select id="fcat" onchange="flt()"><option value="">كل الأنواع (${all.length})</option>${Object.keys(CAT).filter(k=>cnt[k]).map(k=>`<option value="${k}">${CAT[k]} (${cnt[k]})</option>`).join("")}</select>
+  <select id="farea" onchange="flt()"><option value="">كل المناطق</option>${areas.map(a=>`<option value="${esc(a)}">${esc(a)}</option>`).join("")}${noArea?`<option value="__none__">بدون منطقة (${noArea})</option>`:""}</select>
+  <input id="fq" placeholder="بحث بالاسم" oninput="flt()">
+ </div><small id="fcnt"></small></div>`+
+ `<div class="card"><b>محل جديد</b><div class="row"><input id="mn" placeholder="الاسم"><select id="mc">${opts(CAT,"restaurant")}</select><input id="mp" placeholder="الهاتف"><input id="ma" placeholder="المنطقة (اتركها فارغة لو غير مؤكدة)"><input id="ml" placeholder="رابط الشعار (اختياري)" dir="ltr"><input id="ms" placeholder="ملاحظة المصدر (مثلا: من قائمة عامة، راجع مع المحل)"></div><button onclick="addShop()">إضافة</button><small>لا تضف منيو أو أسعار إلا بعد التحقق منها.</small></div>`+
+ all.map(m=>`<div class="card shop" data-cat="${esc(m.category)}" data-area="${esc(m.area||"")}" data-name="${esc((m.name||"").toLowerCase())}"><b>${esc(m.name)}</b> <small>${CAT[m.category]} · ${esc(m.phone||"")} · ${esc(m.area||"")} · ${m.is_active?"نشط":"موقوف"}</small>
+  <div class="row"><button onclick="tgl('merchants','${m.id}',${!m.is_active})">${m.is_active?"إيقاف":"تفعيل"}</button><button onclick="prods('${m.id}')">المنتجات</button></div><div id="pr${m.id}"></div></div>`).join("");
+ flt();
+}
+function flt(){const c=$("fcat").value,a=$("farea").value,q=($("fq").value||"").trim().toLowerCase();const cards=document.querySelectorAll(".shop");let n=0;
+ cards.forEach(e=>{const ok=(!c||e.dataset.cat===c)&&(!a||(a==="__none__"?!e.dataset.area:e.dataset.area===a))&&(!q||e.dataset.name.includes(q));e.hidden=!ok;if(ok)n++;});
+ $("fcnt").textContent=`بيظهر ${n} محل من ${cards.length}`;}
 async function addShop(){const n=$("mn").value.trim();if(!n)return;const {error}=await db.from("merchants").insert({name:n,category:$("mc").value,phone:$("mp").value,area:$("ma").value||null,logo_url:$("ml").value||null,source_note:$("ms").value||null});if(error)alert(error.message);render();}
 async function tgl(t,id,val){const {error}=await db.from(t).update({is_active:val}).eq("id",id);if(error)alert(error.message);render();}
 async function prods(id){const {data}=await db.from("products").select("*").eq("merchant_id",id);
