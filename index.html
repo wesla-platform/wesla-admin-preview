@@ -105,13 +105,15 @@ $("login").onclick=async()=>{const em=phoneToEmail($("email").value);if(!em)retu
 async function render(){const v=$("view");v.innerHTML="جاري التحميل...";
   try{await ({orders,report,customers,couriers,shops,areas,staff}[tab])(v);}catch(e){v.innerHTML="<div class='card'>خطأ: "+esc(e.message)+"</div>";}}
 async function orders(v){
-  const [{data:o},{data:c},{data:a}]=await Promise.all([db.from("orders").select("*, profiles:customer_id(full_name,phone)").order("created_at",{ascending:false}).limit(100),db.from("couriers").select("id,phone,profiles:id(full_name)").eq("application_status","approved"),db.from("areas").select("*").eq("is_active",true)]);
+  const [{data:o},{data:c},{data:a},{data:m}]=await Promise.all([db.from("orders").select("*, profiles:customer_id(full_name,phone,home_area_id)").order("created_at",{ascending:false}).limit(100),db.from("couriers").select("id,phone,profiles:id(full_name)").eq("application_status","approved"),db.from("areas").select("*").eq("is_active",true),db.from("delivery_fee_matrix").select("from_area_id,to_area_id,fee")]);
   const {data:oi}=await db.from("order_items").select("id,order_id,name,qty,unit_price").in("order_id",(o||[]).map(x=>x.id));
   const IT=id=>(oi||[]).filter(i=>i.order_id===id);
+  const MX={};(m||[]).forEach(r=>MX[r.from_area_id+"_"+r.to_area_id]=r.fee);
+  const FREE=x=>{const h=x.profiles&&x.profiles.home_area_id,d=x.delivery_area_id;if(!h||!d)return null;const v=MX[h+"_"+d];return v===0?0:null;};
   v.innerHTML=(o||[]).map(x=>`<div class="card"><span class="st">${ST[x.status]}</span> <small>${CAT[x.category]||""} · ${esc(x.profiles?.full_name||"")} ${esc(x.profiles?.phone||"")}</small>
   ${IT(x.id).length?`<div class="inv"><b>الفاتورة: اكتب سعر الوحدة لكل صنف</b>${IT(x.id).map(i=>`<div class="row" style="align-items:center"><span style="flex:2">${esc(i.name)} × ${i.qty}</span><input type="number" step="any" class="ip" data-o="${x.id}" data-q="${i.qty}" id="ip${i.id}" placeholder="سعر الوحدة" value="${i.unit_price??""}" oninput="calc('${x.id}')" style="flex:1"></div>`).join("")}</div>`:`<p>${esc(x.request_text)}</p>`}<small>العنوان: ${esc(x.delivery_address)}</small>
-  <div class="row"><input id="it${x.id}" type="number" placeholder="إجمالي الأصناف" value="${x.items_total??""}"><input id="df${x.id}" type="number" placeholder="رسوم التوصيل" value="${x.delivery_fee??""}">
-  <select id="ar${x.id}"><option value="">المنطقة</option>${(a||[]).map(r=>`<option value="${r.id}" ${r.id===x.delivery_area_id?"selected":""}>${esc(r.name)}</option>`).join("")}</select></div>
+  <div class="row"><input id="it${x.id}" type="number" placeholder="إجمالي الأصناف" value="${x.items_total??""}"><input id="df${x.id}" type="number" placeholder="رسوم التوصيل" value="${x.delivery_fee??(FREE(x)??"")}">
+  ${FREE(x)===0&&x.delivery_fee==null?'<small>توصيل مجاني داخل الورديان — الرسوم 0</small>':''}<select id="ar${x.id}"><option value="">المنطقة</option>${(a||[]).map(r=>`<option value="${r.id}" ${r.id===x.delivery_area_id?"selected":""}>${esc(r.name)}</option>`).join("")}</select></div>
   <textarea id="nt${x.id}" placeholder="ملاحظة الإدارة">${esc(x.admin_note||"")}</textarea>
   <label><input type="checkbox" id="av${x.id}" ${x.availability_confirmed?"checked":""} style="width:auto"> تم تأكيد التوافر</label>
   <div class="row"><button onclick="saveOrder('${x.id}')">حفظ السعر</button>
@@ -165,9 +167,9 @@ async function prods(id){const {data}=await db.from("products").select("*").eq("
   `<div class="row"><input id="pn${id}" placeholder="اسم المنتج"><input id="pp${id}" type="number" placeholder="السعر (بعد التحقق)"><button onclick="addProd('${id}')">إضافة</button></div>`;}
 async function addProd(id){const n=$("pn"+id).value.trim();if(!n)return;const p=$("pp"+id).value;const {error}=await db.from("products").insert({merchant_id:id,name:n,price:p===""?null:+p});if(error)alert(error.message);prods(id);}
 async function avail(id,val){const {error}=await db.from("products").update({is_available:val}).eq("id",id);if(error)alert(error.message);render();}async function pprice(id){const v=$("pe"+id).value;const {error}=await db.from("products").update({price:v===""?null:+v}).eq("id",id);if(error)alert(error.message);render();}
-async function areas(v){const {data}=await db.from("areas").select("*").order("name");
+async function areas(v){const {data}=await db.from("areas").select("*").order("name");const OFFNOTE='<div class="card"><b>عرض التوصيل المجاني — داخل الورديان</b><small>بدأ ٧ ديسمبر ٢٠٢٦ · مفتوح لحد ما يتم إيقافه (مفيش تاريخ نهاية). خلية الورديان ← الورديان = 0.</small></div>';
   v.innerHTML=`<div class="card"><b>منطقة جديدة</b> <small>الرسوم قابلة للتعديل لحين اعتماد القواعد النهائية. اتركها فارغة إن لم تُحسم.</small><div class="row"><input id="an" placeholder="اسم المنطقة"><input id="af" type="number" placeholder="رسوم التوصيل"></div><button onclick="addArea()">إضافة</button></div>`+
-  (await matrix())+(data||[]).map(a=>`<div class="card"><b>${esc(a.name)}</b> <small>${a.is_active?"نشطة":"موقوفة"}</small><div class="row"><input id="fe${a.id}" type="number" value="${a.delivery_fee??""}" placeholder="الرسوم"><button onclick="saveArea('${a.id}')">حفظ</button><button class="alt" onclick="tgl('areas','${a.id}',${!a.is_active})">${a.is_active?"إيقاف":"تفعيل"}</button></div></div>`).join("");}
+  (await matrix())+OFFNOTE+(data||[]).map(a=>`<div class="card"><b>${esc(a.name)}</b> <small>${a.is_active?"نشطة":"موقوفة"}</small><div class="row"><input id="fe${a.id}" type="number" value="${a.delivery_fee??""}" placeholder="الرسوم"><button onclick="saveArea('${a.id}')">حفظ</button><button class="alt" onclick="tgl('areas','${a.id}',${!a.is_active})">${a.is_active?"إيقاف":"تفعيل"}</button></div></div>`).join("");}
 async function matrix(){const {data:ar}=await db.from("areas").select("id,name").order("name");const {data:m}=await db.from("delivery_fee_matrix").select("*");
   const get=(f,t)=>{const x=(m||[]).find(r=>r.from_area_id===f&&r.to_area_id===t);return x?x.fee:"";};
   return `<div class="card"><b>مصفوفة رسوم التوصيل</b> <small>الصف: منطقة سكن العميل، العمود: منطقة الطلب. الخلية الفارغة = غير محددة.</small></div>`+
